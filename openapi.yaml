@@ -1,0 +1,113 @@
+openapi: 3.0.3
+info:
+  title: Rider Recruiting Workbench API (ClawHunt 1806 demo)
+  version: 1.0.0
+  description: >
+    Synthetic-data demo. All errors use {code, message}. Candidate phone/name
+    are tokens; the full phone is only returned by reveal-phone with a reason.
+servers:
+  - url: http://127.0.0.1:1806/api/v1
+paths:
+  /health:
+    get: {summary: Health check, responses: {'200': {description: ok}}}
+  /candidates:
+    get:
+      summary: List candidates (phone masked), filter by status/q/station_id
+      parameters:
+        - {name: status, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: station_id, in: query, schema: {type: integer}}
+      responses: {'200': {description: items}}
+    post:
+      summary: Create candidate (contract fields; duplicate phone_token -> 409 DUPLICATE)
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/CandidateIn'}}}}
+      responses: {'201': {description: candidate}, '409': {$ref: '#/components/responses/Error'}}
+  /candidates/{id}:
+    get: {summary: Candidate detail (masked), responses: {'200': {description: candidate}}}
+    patch:
+      summary: Edit detail fields, each change audit-logged
+      responses: {'200': {description: candidate}}
+  /candidates/{id}/transition:
+    post:
+      summary: State-machine transition (illegal -> 409 ILLEGAL_TRANSITION; rejected/manual need reason)
+      requestBody: {content: {application/json: {schema: {type: object, properties:
+        {to_status: {type: string}, actor: {type: string}, reason: {type: string}}}}}}
+      responses: {'200': {description: candidate}, '409': {$ref: '#/components/responses/Error'}}
+  /candidates/{id}/actions:
+    post:
+      summary: confirm_interview | transfer_manual | mark_unsuitable (reason required)
+      responses: {'200': {description: candidate}, '400': {$ref: '#/components/responses/Error'}}
+  /candidates/{id}/reveal-phone:
+    post:
+      summary: Vault-mock detokenize, reason required, shown once, audited
+      responses: {'200': {description: '{candidate_id, phone, shown_once}'}}
+  /candidates/{id}/prescreen:
+    get: {summary: Qualification pre-screen suggestion, responses: {'200': {description: suggestion}}}
+  /candidates/{id}/audit:
+    get: {summary: Audit trail, responses: {'200': {description: items}}}
+  /leads/import:
+    post:
+      summary: Batch-import leads CSV (text/csv or {csv}); dedupe by phone_token; allocate station/recruiter
+      responses: {'200': {description: '{total, inserted, duplicates, allocation_rules}'}}
+  /leads:
+    get: {summary: List leads with allocation, responses: {'200': {description: items}}}
+  /stations:
+    get: {summary: List stations, responses: {'200': {description: items}}}
+    post: {summary: Create station, responses: {'201': {description: station}}}
+  /stations/recommend:
+    get:
+      summary: Recommend stations sorted by availability, distance, remaining quota; includes bookable slots
+      parameters:
+        - {name: lat, in: query, required: true, schema: {type: number}}
+        - {name: lng, in: query, required: true, schema: {type: number}}
+        - {name: date, in: query, schema: {type: string, format: date}}
+      responses: {'200': {description: items}}
+  /quotas:
+    get: {summary: List quotas with remaining, responses: {'200': {description: items}}}
+    post: {summary: Create quota slot, responses: {'201': {description: quota}}}
+  /quotas/{id}:
+    patch: {summary: Adjust capacity (not below booked_count), responses: {'200': {description: quota}}}
+  /bookings:
+    get: {summary: List bookings / interview schedule, responses: {'200': {description: items}}}
+    post:
+      summary: Book interview slot (transactional; full -> 409 QUOTA_FULL, never oversells)
+      requestBody: {content: {application/json: {schema: {type: object, properties:
+        {candidate_id: {type: integer}, quota_id: {type: integer}}}}}}
+      responses: {'201': {description: booking}, '409': {$ref: '#/components/responses/Error'}}
+  /bookings/{id}/cancel:
+    post: {summary: Cancel booking, quota restored, candidate back to complete, responses: {'200': {description: booking}}}
+  /bookings/{id}/reschedule:
+    post: {summary: Reschedule to new_quota_id atomically, responses: {'200': {description: booking}}}
+  /interviews:
+    get: {summary: Active interview schedule, responses: {'200': {description: items}}}
+  /events:
+    get: {summary: Outbox events (filter status=pending/delivered/failed), responses: {'200': {description: items}}}
+  /outbox/deliver:
+    post:
+      summary: Deliver pending events to webhook URL (HMAC X-Signature, X-Idempotency-Key, retry on failure)
+      requestBody: {content: {application/json: {schema: {type: object, properties:
+        {url: {type: string}, secret: {type: string}, max_attempts: {type: integer}}}}}}
+      responses: {'200': {description: '{delivered, failed_or_retrying}'}}
+components:
+  responses:
+    Error:
+      description: Error body
+      content: {application/json: {schema: {type: object, properties:
+        {code: {type: string}, message: {type: string}}}}}
+  schemas:
+    CandidateIn:
+      type: object
+      required: [name_token, phone_token]
+      properties:
+        name_token: {type: string}
+        phone_token: {type: string}
+        birth_ym: {type: string, example: '1998-05'}
+        area_text: {type: string}
+        job_type: {type: string, example: rider}
+        has_ebike: {type: boolean}
+        start_text: {type: string}
+        experience_text: {type: string}
+        health_cert: {type: string}
+        source_channel: {type: string}
+        station_id: {type: integer, nullable: true}
+        status: {type: string, enum: [new, collecting, complete, booked, interviewed, hired, rejected, manual]}

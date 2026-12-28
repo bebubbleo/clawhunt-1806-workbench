@@ -1,0 +1,16 @@
+services:
+  workbench:
+    build: .
+    ports:
+      - "1806:1806"
+    environment:
+      PORT: "1806"
+      DB_PATH: /data/demo.db
+      # Demo operator shown in the page watermark (name · id · date)
+      OPERATOR_NAME: "张三"
+      OPERATOR_ID: "HR001"
+      WEBHOOK_SECRET: "demo-webhook-secret"
+    volumes:
+      - workbench-data:/data
+volumes:
+  workbench-data:
